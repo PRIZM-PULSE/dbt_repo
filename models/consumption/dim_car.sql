@@ -3,15 +3,19 @@
         materialized='incremental',
         incremental_strategy='merge',
         unique_key='CAR_ID',
-        on_schema_change='fail',
+        on_schema_change='append_new_columns',
         alias='DIM_CAR',
+
+        pre_hook=[
+            "{{ validate_car_year(source('cmx_staging', 'stg_car_inventory')) }}"
+        ],
 
         query_tag=generate_prizm_query_tag(
             model_name='DIM_CAR',
             source_table='DQLABS.CMX_STAGING.STG_CAR_INVENTORY',
             target_table='DQLABS.CMX_CONSUMPTION.DIM_CAR',
             asset_group='CAR_INVENTORY',
-            operation='INCREMENTAL_INSERT_NEW'
+            operation='INCREMENTAL_MERGE'
         ),
 
         tags=[
@@ -19,31 +23,51 @@
             'SECOND_HAND_CAR',
             'SNOWFLAKE',
             'STAGING_TO_CONSUMPTION',
-            'DIM_CAR'
+            'DIM_CAR',
+            'CAR_YEAR_QUALITY',
+            'TABLEAU_CRITICAL'
         ]
     )
 }}
 
+
 with source_records as (
 
     select
-        src.*,
+        src.CAR_ID,
+        src.VIN,
+        src.MAKE,
+        src.MODEL,
+        src.CAR_YEAR,
+        src.PURCHASE_PRICE,
+        src.LISTING_PRICE,
+        src.MILEAGE,
+        src.DEALER_LOCATION,
 
         row_number() over (
             partition by src.CAR_ID
-            order by src.CAR_ID
+            order by
+                src.CAR_ID,
+                src.CAR_YEAR desc nulls last
         ) as DBT_SOURCE_ROW_NUMBER
 
     from {{ source('cmx_staging', 'stg_car_inventory') }} as src
 
-    where src.CAR_ID is not null
-
 ),
+
 
 deduplicated_source as (
 
     select
-        * exclude DBT_SOURCE_ROW_NUMBER
+        CAR_ID,
+        VIN,
+        MAKE,
+        MODEL,
+        CAR_YEAR,
+        PURCHASE_PRICE,
+        LISTING_PRICE,
+        MILEAGE,
+        DEALER_LOCATION
 
     from source_records
 
@@ -51,27 +75,58 @@ deduplicated_source as (
 
 ),
 
-new_records_only as (
+
+validated_source as (
 
     select
-        src.*
+        CAR_ID,
+        VIN,
+        MAKE,
+        MODEL,
+        CAR_YEAR,
+        PURCHASE_PRICE,
+        LISTING_PRICE,
+        MILEAGE,
+        DEALER_LOCATION
 
-    from deduplicated_source as src
+    from deduplicated_source
 
-    {% if is_incremental() %}
+    where CAR_ID is not null
+      and CAR_YEAR is not null
+      and CAR_YEAR between 1980 and YEAR(CURRENT_DATE()) + 1
 
-        where not exists (
+),
 
-            select 1
 
-            from {{ this }} as target
+final as (
 
-            where target.CAR_ID = src.CAR_ID
-        )
+    select
+        CAR_ID,
+        VIN,
+        MAKE,
+        MODEL,
+        CAR_YEAR,
+        PURCHASE_PRICE,
+        LISTING_PRICE,
+        MILEAGE,
+        DEALER_LOCATION,
+        current_timestamp()::timestamp_ntz as DW_UPDATED_DATE
 
-    {% endif %}
+    from validated_source
 
 )
 
-select *
-from new_records_only
+
+select
+    CAR_ID,
+    VIN,
+    MAKE,
+    MODEL,
+    CAR_YEAR,
+    PURCHASE_PRICE,
+    LISTING_PRICE,
+    MILEAGE,
+    DEALER_LOCATION,
+    DW_UPDATED_DATE
+
+from final
