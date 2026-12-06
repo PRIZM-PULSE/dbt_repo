@@ -12,6 +12,7 @@
 
         query_tag=generate_prizm_query_tag(
             model_name='FACT_CAR_SALES',
+            source_table='DQLABS.CMX_STAGING.STG_SALES_TRANSACTIONS',
             source_table='DQLABS.CMX_STAGING.STG_SALES_TRANSACTIONS,DQLABS.CMX_CONSUMPTION.DIM_CAR',
             target_table='DQLABS.CMX_CONSUMPTION.FACT_CAR_SALES',
             asset_group='CAR_SALES',
